@@ -64,6 +64,12 @@ class Output:
                       'gmxip': 'gmmmE', 'gmxim': 'gmmmB',
                       'xipxip': 'mmEmmE', 'xipxim': 'mmEmmB', 'ximxim': 'mmBmmB'}
 
+    # notation of the entries of the probes in the matrix output header
+    PROBE_NOTATION = {
+        'gg': "galaxy clustering: gg^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n",
+        'gm': "galaxy galaxy lensing: gm^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n",
+        'mm': "cosmic shear: mm_{tomographic bin i tomographic bin j}(spatial bin k)\n"}
+
     def __init__(self, output_dict, projected_clust = None, projected_lens = None):
         self.filename = output_dict['file']
         self.__check_filetype()
@@ -75,6 +81,7 @@ class Output:
         self.tex = output_dict['use_tex']
         self.save_as_binary = output_dict['save_as_binary']
         self.list_style_spatial_first = output_dict['list_style_spatial_first']
+        self.order_probes = output_dict.get('order_probes') or ['gg', 'gm', 'mm']
         self.adjacent = 1
         if output_dict['adjacent_clustering_bins']:
             self.adjacent = 2
@@ -216,10 +223,6 @@ class Output:
         for the blocks of _reduce_covariance. second_mm names what a second
         cosmic shear block holds.
         """
-        notation = {
-            'gg': "galaxy clustering: gg^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n",
-            'gm': "galaxy galaxy lensing: gm^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n",
-            'mm': "cosmic shear: mm_{tomographic bin i tomographic bin j}(spatial bin k)\n"}
         diagonal = bool(getattr(self, 'csmf_diagonal_lenses', False))
         hdr_str = 'Covariance matrix (' + str(n_entries) + ' x ' + str(n_entries) + \
             ') with only the tomographic bin combinations selected in the config file, in the order given there.\n'
@@ -228,11 +231,12 @@ class Output:
             csmf_description, csmf_notation, csmf_order = self._csmf_header(obs_dict)
             hdr_str += csmf_description
         hdr_str += "The structure of the diagonal blocks is, using the following notation\n"
+        blocks = sorted(blocks, key=lambda block: self.order_probes.index(block[0]))
         probes = []
         for probe, all_comb, selected, n_spatial, _ in blocks:
             if probe not in probes and n_spatial and any(c in all_comb for c in selected):
                 probes.append(probe)
-                hdr_str += notation[probe]
+                hdr_str += self.PROBE_NOTATION[probe]
         if self.has_csmf:
             hdr_str += csmf_notation
         repeated = []
@@ -251,36 +255,69 @@ class Output:
             hdr_str += csmf_order
         return hdr_str
 
-    def _write_reduced_matrix(self,
-                              covariance,
-                              header):
+    def _block_sizes(self,
+                     blocks,
+                     reduced = False):
         """
-        Writes the matrix with the selected tomographic bin combinations next
-        to the full matrix, in the same format.
+        Number of entries of every block (gg, gm, mm and a second cosmic
+        shear block mm2) of _reduce_covariance in the matrix, with reduced
+        only the selected tomographic bin combinations.
+        """
+        sizes = {}
+        for probe, all_comb, selected, n_spatial, n_sample in blocks:
+            n_comb = len([c for c in selected if c in all_comb]) if reduced else len(all_comb)
+            sizes[probe + '2' if probe in sizes else probe] = n_comb*sum(n_spatial)*(n_sample or 1)
+        return sizes
+
+    def _write_matrices(self,
+                        matrices,
+                        header,
+                        sizes,
+                        mm_names):
+        """
+        Writes the matrices ({file name suffix: matrix}) with the probe
+        blocks (sizes: number of entries of the blocks of _block_sizes, in
+        this order in the matrices) in the order of order_probes, the second
+        cosmic shear block right after the first one and the stellar mass
+        function last. The npz files also hold every (cross-)block, e.g.
+        gm_xip, in this order; mm_names names the two cosmic shear blocks
+        (only mm if there is one).
         """
         name, extension = os.path.splitext(self.filename[self.style.index('matrix')])
-        if self.save_as_binary:
-            print("Saving covariance with selected tomographic bins in", name + "_reduced.npz")
-            np.savez(name + "_reduced", covariance = covariance, header = header)
-        else:
-            fn_reduced = name + "_reduced" + extension
-            print("Saving covariance with selected tomographic bins in", fn_reduced)
-            np.savetxt(fn_reduced, covariance, fmt='%.6e', delimiter=' ',
-                    newline='\n', header=header, comments='# ')
+        n_entries = len(next(iter(matrices.values())))
+        start = dict(zip(sizes, np.cumsum([0] + list(sizes.values()))))
+        keys = [key for probe in self.order_probes for key in (probe, probe + '2') if sizes.get(key)]
+        names = dict(zip(('mm', 'mm2'), mm_names if sizes.get('mm2') else ('mm',)))
+        probes = [names.get(key, key) for key in keys]
+        indices = [np.arange(start[key], start[key] + sizes[key]) for key in keys]
+        if n_entries > sum(sizes.values()):
+            probes.append('csmf')
+            indices.append(np.arange(sum(sizes.values()), n_entries))
+        order = np.concatenate(indices)
+        edges = np.cumsum([0] + [len(idx) for idx in indices])
+        for suffix, covariance in matrices.items():
+            covariance = covariance[np.ix_(order, order)]
+            if self.save_as_binary:
+                blocks = {p1 + '_' + p2: covariance[edges[i]:edges[i + 1], edges[j]:edges[j + 1]]
+                          for i, p1 in enumerate(probes) for j, p2 in enumerate(probes) if j >= i}
+                print("Writing matrix output file", name + suffix + ".npz")
+                np.savez(name + suffix, covariance = covariance, header = header, **blocks)
+            else:
+                print("Writing matrix output file", name + suffix + extension)
+                np.savetxt(name + suffix + extension, covariance, fmt='%.6e', delimiter=' ',
+                           newline='\n', header=header, comments='# ')
 
-    def select_tomographic_bins(self,
-                                obs_dict,
-                                proj_quant,
-                                n_tomo_clust,
-                                n_tomo_lens,
-                                full_covariance,
-                                second_shear = False,
-                                sampledim = 1):
+    def _matrix_blocks(self,
+                       obs_dict,
+                       proj_quant,
+                       n_tomo_clust,
+                       n_tomo_lens,
+                       second_shear = False,
+                       sampledim = 1):
         """
-        Reduced covariance with the tomographic bin combinations of the
-        config file and its header. second_shear states that the matrix
-        contains a second cosmic shear block (xi_minus or B-modes) after the
-        first one, which is reduced in the same way.
+        The blocks of the matrix for _reduce_covariance. second_shear states
+        that the matrix contains a second cosmic shear block (xi_minus or
+        B-modes) after the first one.
         """
         n_spatial_clustering = len(proj_quant)
         n_spatial_ggl = len(proj_quant)
@@ -299,21 +336,17 @@ class Output:
                   ('mm', all_mm, sel_mm, [n_spatial_shear], None)]
         if second_shear:
             blocks.append(('mm', all_mm, sel_mm, [n_spatial_shear], None))
-        reduced = self._reduce_covariance(blocks, full_covariance)
-        xi_pm = obs_dict['observables']['est_shear'] == 'xi_pm'
-        second_mm = 'the second mm summary (' + ('xi_minus' if xi_pm else 'B-modes') + ')'
-        return reduced, self._reduced_header(blocks, second_mm, len(reduced), obs_dict)
+        return blocks
 
-    def select_tomographic_bins_arbitrary(self,
-                                          obs_dict,
-                                          summary,
-                                          n_tomo_clust,
-                                          n_tomo_lens,
-                                          full_covariance,
-                                          sampledim = 1):
+    def _matrix_blocks_arbitrary(self,
+                                 obs_dict,
+                                 summary,
+                                 n_tomo_clust,
+                                 n_tomo_lens,
+                                 sampledim = 1):
         """
-        Reduced covariance for arbitrary summary statistics and its header.
-        The matrix holds gg, gm, the first and the second component of mm
+        The blocks of the matrix of arbitrary summary statistics for
+        _reduce_covariance: gg, gm, the first and the second component of mm
         (E/B); a probe with two summaries has them one after the other.
         """
         n_sample = self._sample_factor(sampledim)
@@ -329,13 +362,30 @@ class Output:
         (all_gg, sel_gg), (all_gm, sel_gm), (all_mm, sel_mm) = \
             self._selected_tomo_combinations(obs_dict, n_tomo_clust, n_tomo_lens)
         n_mm = spatial_bins('mm', summary['WL_mmE'])
-        blocks = [('gg', all_gg, sel_gg, spatial_bins('gg', summary['WL_gg']), n_sample),
-                  ('gm', all_gm, sel_gm, spatial_bins('gm', summary['WL_gm']), n_sample),
-                  ('mm', all_mm, sel_mm, n_mm, None),
-                  ('mm', all_mm, sel_mm, n_mm, None)]
+        return [('gg', all_gg, sel_gg, spatial_bins('gg', summary['WL_gg']), n_sample),
+                ('gm', all_gm, sel_gm, spatial_bins('gm', summary['WL_gm']), n_sample),
+                ('mm', all_mm, sel_mm, n_mm, None),
+                ('mm', all_mm, sel_mm, n_mm, None)]
+
+    def _write_reduced_matrix(self,
+                              obs_dict,
+                              blocks,
+                              full_covariance,
+                              second_mm,
+                              mm_names):
+        """
+        Writes the matrix with the tomographic bin combinations selected in
+        the config file (if any) next to the full matrix, in the same format.
+        second_mm names what a second cosmic shear block holds in the header,
+        mm_names the cosmic shear blocks in the npz file.
+        """
+        obs = obs_dict['observables']
+        if all(obs[key] is None for key in
+               ('combinations_clustering', 'combinations_ggl', 'combinations_lensing')):
+            return
         reduced = self._reduce_covariance(blocks, full_covariance)
-        return reduced, self._reduced_header(
-            blocks, 'the second component summaries of mm', len(reduced), obs_dict)
+        header = self._reduced_header(blocks, second_mm, len(reduced), obs_dict)
+        self._write_matrices({'_reduced': reduced}, header, self._block_sizes(blocks, True), mm_names)
 
     def __split_off_csmf(self,
                          gauss,
@@ -5963,92 +6013,50 @@ class Output:
             if obs_dict['observables']['est_ggl'] == 'bandpowers' and obs_dict['observables']['ggl'] == True:
                 obslist[4] = 'CE_gmCE_gm'
             
-            hdr_str = 'Covariance matrix for the following probes (in this order) :\n'
+            second_shear = obslength == 10 and xipp and ximm
+            description, order = {}, {}
             if gg:
-                hdr_str += 'galaxy clustering with ' + str(n_tomo_clust) + ' tomographic bins (only the unique bin combinations) and ' + str(len(self.projected_clust)) + ' spatial bins and ' + str(sampledim) + ' stellar mass bins. \n'
-            if gm:  
-                hdr_str += 'galaxy galaxy lensing ' + str(n_tomo_clust) + ' tomographic lens bins and ' + str(n_tomo_lens) + ' tomographic source bins (all bin combinations) and ' + str(len(self.projected_clust)) + ' spatial bins and ' + str(sampledim) + ' stellar mass bins.\n'
+                description['gg'] = 'galaxy clustering with ' + str(n_tomo_clust) + ' tomographic bins (only the unique bin combinations) and ' + str(len(self.projected_clust)) + ' spatial bins and ' + str(sampledim) + ' stellar mass bins. \n'
+                order['gg'] = self._block_order('gg', len(self.projected_clust), n_tomo_clust, n_tomo_clust,
+                                                sampledim, unique=True, diagonal=self.csmf_diagonal_lenses)
+            if gm:
+                description['gm'] = 'galaxy galaxy lensing ' + str(n_tomo_clust) + ' tomographic lens bins and ' + str(n_tomo_lens) + ' tomographic source bins (all bin combinations) and ' + str(len(self.projected_clust)) + ' spatial bins and ' + str(sampledim) + ' stellar mass bins.\n'
+                order['gm'] = self._block_order('gm', len(self.projected_clust), n_tomo_clust, n_tomo_lens,
+                                                sampledim, diagonal=self.csmf_diagonal_lenses)
+            # the matrix only contains a second cosmic shear block
+            # (xi_minus or B-modes) if both auto blocks were assembled
+            second_mm = 'the second mm summary (' + ('xi_minus' if obs_dict['observables']['est_shear'] == 'xi_pm' else 'B-modes') + ')'
             if mm:
-                hdr_str += 'cosmic shear with ' + str(n_tomo_lens) + ' tomographic bins (only the unique bin combinations) and ' + str(len(self.projected_lens)) + ' spatial bins.\n'
+                description['mm'] = 'cosmic shear with ' + str(n_tomo_lens) + ' tomographic bins (only the unique bin combinations) and ' + str(len(self.projected_lens)) + ' spatial bins.\n'
+                order['mm'] = self._block_order('mm', len(self.projected_lens), n_tomo_lens, n_tomo_lens, unique=True)
+                if second_shear:
+                    order['mm'] += 'Followed by ' + second_mm + '\n' + order['mm']
+            probes = [probe for probe in self.order_probes if probe in order]
+            hdr_str = 'Covariance matrix for the following probes (in this order) :\n'
+            hdr_str += ''.join(description[probe] for probe in probes)
             if self.has_csmf:
                 csmf_description, csmf_notation, csmf_order = self._csmf_header(obs_dict)
                 hdr_str += csmf_description
-
             hdr_str += "The structure of the diagonal blocks is, using the following notation\n"
-            if gg:
-                hdr_str += "galaxy clustering: gg^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n"
-            if gm:
-                hdr_str += "galaxy galaxy lensing: gm^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n"
-            if mm:
-                hdr_str += "cosmic shear: mm_{tomographic bin i tomographic bin j}(spatial bin k)\n"
+            hdr_str += ''.join(self.PROBE_NOTATION[probe] for probe in probes)
             if self.has_csmf:
                 hdr_str += csmf_notation
-            if gg:
-                hdr_str += self._block_order('gg', len(self.projected_clust), n_tomo_clust, n_tomo_clust,
-                                             sampledim, unique=True, diagonal=self.csmf_diagonal_lenses)
-            if gm:
-                hdr_str += self._block_order('gm', len(self.projected_clust), n_tomo_clust, n_tomo_lens,
-                                             sampledim, diagonal=self.csmf_diagonal_lenses)
-            if mm:
-                mm_order = self._block_order('mm', len(self.projected_lens), n_tomo_lens, n_tomo_lens, unique=True)
-                hdr_str += mm_order
-                # the matrix only contains a second cosmic shear block
-                # (xi_minus or B-modes) if both auto blocks were assembled
-                if obslength == 10 and xipp and ximm:
-                    if obs_dict['observables']['est_shear'] == 'xi_pm':
-                        hdr_str += "Followed by the second mm summary (xi_minus)\n"
-                    else:
-                        hdr_str += "Followed by the second mm summary (B-modes)\n"
-                    hdr_str += mm_order
+            hdr_str += ''.join(order[probe] for probe in probes)
             if self.has_csmf:
                 hdr_str += csmf_order
 
             if 'matrix' in self.style:
-                if not cov_dict['split_gauss']:
-                    print("Writing matrix output file.")
-                    if self.save_as_binary:
-                        fn = self.filename[self.style.index('matrix')]
-                        name, extension = os.path.splitext(fn)
-                        np.savez(name, covariance = cov2d_total, header = hdr_str)
-                    else:
-                        fn = self.filename[self.style.index('matrix')]
-                        np.savetxt(fn, cov2d_total, fmt='%.6e', delimiter=' ',
-                                newline='\n', header=hdr_str, comments='# ')
-                else:
-                    print("Writing matrix output file.")
-                    if self.save_as_binary:
-                        fn = self.filename[self.style.index('matrix')]
-                        name, extension = os.path.splitext(fn)
-                        np.savez(name, covariance = cov2d_total, header = hdr_str)
-                        fn_gauss = name + "_gauss"
-                        fn_nongauss = name + "_nongauss"
-                        fn_ssc = name + "_SSC"
-                        np.savez(fn_gauss, covariance = cov2d_gauss, header = hdr_str)
-                        if self.has_nongauss:
-                            np.savez(fn_nongauss, covariance = cov2d_nongauss, header = hdr_str)
-                        if self.has_ssc:
-                            np.savez(fn_ssc, covariance = cov2d_ssc, header = hdr_str)
-                    else:
-                        fn = self.filename[self.style.index('matrix')]
-                        np.savetxt(fn, cov2d_total, fmt='%.6e', delimiter=' ',
-                                newline='\n', header=hdr_str, comments='# ')
-                        name, extension = os.path.splitext(fn)
-                        fn_gauss = name + "_gauss" + extension
-                        fn_nongauss = name + "_nongauss" + extension
-                        fn_ssc = name + "_SSC" + extension
-                        np.savetxt(fn_gauss, cov2d_gauss, fmt='%.6e', delimiter=' ',
-                                newline='\n', header=hdr_str, comments='# ')
-                        if self.has_nongauss:
-                            np.savetxt(fn_nongauss, cov2d_nongauss, fmt='%.6e', delimiter=' ',
-                                    newline='\n', header=hdr_str, comments='# ')
-                        if self.has_ssc:
-                            np.savetxt(fn_ssc, cov2d_ssc, fmt='%.6e', delimiter=' ',
-                                    newline='\n', header=hdr_str, comments='# ')
-                if obs_dict['observables']['combinations_clustering'] is not None or obs_dict['observables']['combinations_ggl'] is not None or obs_dict['observables']['combinations_lensing'] is not None:
-                    cov2d_total_reduced, hdr_reduced = self.select_tomographic_bins(obs_dict, proj_quant, n_tomo_clust, n_tomo_lens, cov2d_total,
-                                                                                    obslength == 10 and xipp and ximm,
-                                                                                    sampledim)
-                    self._write_reduced_matrix(cov2d_total_reduced, hdr_reduced)
+                blocks = self._matrix_blocks(obs_dict, proj_quant, n_tomo_clust, n_tomo_lens, second_shear, sampledim)
+                matrices = {'': cov2d_total}
+                if cov_dict['split_gauss']:
+                    matrices['_gauss'] = cov2d_gauss
+                    if self.has_nongauss:
+                        matrices['_nongauss'] = cov2d_nongauss
+                    if self.has_ssc:
+                        matrices['_SSC'] = cov2d_ssc
+                mm_names = ('xip', 'xim') if obs_dict['observables']['est_shear'] == 'xi_pm' else ('mmE', 'mmB')
+                self._write_matrices(matrices, hdr_str, self._block_sizes(blocks), mm_names)
+                self._write_reduced_matrix(obs_dict, blocks, cov2d_total, second_mm, mm_names)
 
         else:
             self.csmf_diagonal_lenses = False
@@ -7212,106 +7220,59 @@ class Output:
             spatial_first_probe_mm = summary['arb_number_first_summary_mm']
             spatial_second_probe_mm = len(summary['WL_mmE']) - summary['arb_number_first_summary_mm']
 
-        hdr_str = 'Covariance matrix for the following probes (in this order) :\n'
+        diagonal = bool(getattr(self, 'csmf_diagonal_lenses', False))
+        description, order = {}, {}
         if gg:
-            hdr_str += 'galaxy clustering with ' + str(n_tomo_clust) + ' tomographic bins (only the unique bin combinations) and ' + str(spatial_first_probe_gg) + ' spatial bins for the first probe and '
+            description['gg'] = 'galaxy clustering with ' + str(n_tomo_clust) + ' tomographic bins (only the unique bin combinations) and ' + str(spatial_first_probe_gg) + ' spatial bins for the first probe and ' \
+                + (str(spatial_second_probe_gg) + " for the second probe and " if two_gg else '') + str(sampledim) + ' stellar mass bins. \n'
+            order['gg'] = self._block_order('gg', spatial_first_probe_gg, n_tomo_clust, n_tomo_clust,
+                                            sampledim, unique=True, diagonal=diagonal)
             if two_gg:
-                hdr_str += str(spatial_second_probe_gg) + " for the second probe and "
-            hdr_str += str(sampledim) + ' stellar mass bins. \n'
-        if gm:  
-            hdr_str += 'galaxy galaxy lensing with ' + str(n_tomo_clust) + ' tomographic lens bins and ' + str(n_tomo_lens) + ' tomographic source bins (all bin combinations) and ' + str(spatial_first_probe_gm) + ' spatial bins for the first probe and '
+                order['gg'] += "Followed by the second gg summary\n" + self._block_order(
+                    'gg', spatial_second_probe_gg, n_tomo_clust, n_tomo_clust, sampledim, unique=True, diagonal=diagonal)
+        if gm:
+            description['gm'] = 'galaxy galaxy lensing with ' + str(n_tomo_clust) + ' tomographic lens bins and ' + str(n_tomo_lens) + ' tomographic source bins (all bin combinations) and ' + str(spatial_first_probe_gm) + ' spatial bins for the first probe and ' \
+                + (str(spatial_second_probe_gm) + " for the second probe and " if two_gm else '') + str(sampledim) + ' stellar mass bins. \n'
+            order['gm'] = self._block_order('gm', spatial_first_probe_gm, n_tomo_clust, n_tomo_lens,
+                                            sampledim, diagonal=diagonal)
             if two_gm:
-                hdr_str += str(spatial_second_probe_gm) + " for the second probe and "
-            hdr_str += str(sampledim) + ' stellar mass bins. \n'
+                order['gm'] += "Followed by the second gm summary\n" + self._block_order(
+                    'gm', spatial_second_probe_gm, n_tomo_clust, n_tomo_lens, sampledim, diagonal=diagonal)
         if mm:
-            hdr_str += 'cosmic shear with ' + str(n_tomo_lens) + ' tomographic bins (only the unique bin combinations) and ' + str(spatial_first_probe_mm) + ' spatial bins for the first probe'
+            description['mm'] = 'cosmic shear with ' + str(n_tomo_lens) + ' tomographic bins (only the unique bin combinations) and ' + str(spatial_first_probe_mm) + ' spatial bins for the first probe' \
+                + (" and " + str(spatial_second_probe_mm) + " for the second probe" if two_mm else '') + '.\n'
+            order['mm'] = self._block_order('mm', spatial_first_probe_mm, n_tomo_lens, n_tomo_lens, unique=True)
             if two_mm:
-                hdr_str += " and " + str(spatial_second_probe_mm) + " for the second probe"
-            hdr_str += '.\n'
+                order['mm'] += "Followed by the second mm summary\n" + self._block_order(
+                    'mm', spatial_second_probe_mm, n_tomo_lens, n_tomo_lens, unique=True)
+            order['mm'] += "The same block is then repeated for the second component summaries of mm.\n"
+        probes = [probe for probe in self.order_probes if probe in order]
+        hdr_str = 'Covariance matrix for the following probes (in this order) :\n'
+        hdr_str += ''.join(description[probe] for probe in probes)
         if self.has_csmf:
             csmf_description, csmf_notation, csmf_order = self._csmf_header(obs_dict)
             hdr_str += csmf_description
-
         hdr_str += "The structure of the diagonal blocks is, using the following notation\n"
-        if gg:
-            hdr_str += "galaxy clustering: gg^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n"
-        if gm:
-            hdr_str += "galaxy galaxy lensing: gm^{stellar mass sample bin}_{tomographic bin i tomographic bin j}(spatial bin k)\n"
-        if mm:
-            hdr_str += "cosmic shear: mm_{tomographic bin i tomographic bin j}(spatial bin k)\n"
+        hdr_str += ''.join(self.PROBE_NOTATION[probe] for probe in probes)
         if self.has_csmf:
             hdr_str += csmf_notation
-        diagonal = bool(getattr(self, 'csmf_diagonal_lenses', False))
-        if gg:
-            hdr_str += self._block_order('gg', spatial_first_probe_gg, n_tomo_clust, n_tomo_clust,
-                                         sampledim, unique=True, diagonal=diagonal)
-            if two_gg:
-                hdr_str += "Followed by the second gg summary\n"
-                hdr_str += self._block_order('gg', spatial_second_probe_gg, n_tomo_clust, n_tomo_clust,
-                                             sampledim, unique=True, diagonal=diagonal)
-        if gm:
-            hdr_str += self._block_order('gm', spatial_first_probe_gm, n_tomo_clust, n_tomo_lens,
-                                         sampledim, diagonal=diagonal)
-            if two_gm:
-                hdr_str += "Followed by the second gm summary\n"
-                hdr_str += self._block_order('gm', spatial_second_probe_gm, n_tomo_clust, n_tomo_lens,
-                                             sampledim, diagonal=diagonal)
-        if mm:
-            hdr_str += self._block_order('mm', spatial_first_probe_mm, n_tomo_lens, n_tomo_lens, unique=True)
-            if two_mm:
-                hdr_str += "Followed by the second mm summary\n"
-                hdr_str += self._block_order('mm', spatial_second_probe_mm, n_tomo_lens, n_tomo_lens, unique=True)
-            hdr_str += "The same block is then repeated for the second component summaries of mm.\n"
+        hdr_str += ''.join(order[probe] for probe in probes)
         if self.has_csmf:
             hdr_str += csmf_order
 
-
         if 'matrix' in self.style:
-            if not cov_dict['split_gauss']:
-                print("Writing matrix output file.")
-                fn = self.filename[self.style.index('matrix')]
-                if self.save_as_binary:
-                    name, extension = os.path.splitext(fn)
-                    np.savez(name, covariance = cov2d_total, header = hdr_str)
-                else:
-                    np.savetxt(fn, cov2d_total, fmt='%.6e', delimiter=' ',
-                            newline='\n', header=hdr_str, comments='# ')
-            else:
-                print("Writing matrix output file.")
-                if self.save_as_binary:
-                    fn = self.filename[self.style.index('matrix')]
-                    name, extension = os.path.splitext(fn)
-                    np.savez(name, covariance = cov2d_total, header = hdr_str)
-                    fn_gauss = name + "_gauss"
-                    fn_nongauss = name + "_nongauss"
-                    fn_ssc = name + "_SSC"
-                    np.savez(fn_gauss, covariance = cov2d_gauss, header = hdr_str)
-                    if self.has_nongauss:
-                        np.savez(fn_nongauss, covariance = cov2d_nongauss, header = hdr_str)
-                    if self.has_ssc:
-                        np.savez(fn_ssc, covariance = cov2d_ssc, header = hdr_str)
-                else:
-                    fn = self.filename[self.style.index('matrix')]
-                    np.savetxt(fn, cov2d_total, fmt='%.6e', delimiter=' ',
-                            newline='\n', header=hdr_str, comments='# ')
-                    name, extension = os.path.splitext(fn)
-                    fn_gauss = name + "_gauss" + extension
-                    fn_nongauss = name + "_nongauss" + extension
-                    fn_ssc = name + "_SSC" + extension
-                    np.savetxt(fn_gauss, cov2d_gauss, fmt='%.6e', delimiter=' ',
-                            newline='\n', header=hdr_str, comments='# ')
-                    if self.has_nongauss:
-                        np.savetxt(fn_nongauss, cov2d_nongauss, fmt='%.6e', delimiter=' ',
-                                newline='\n', header=hdr_str, comments='# ')
-                    if self.has_ssc:
-                        np.savetxt(fn_ssc, cov2d_ssc, fmt='%.6e', delimiter=' ',
-                                newline='\n', header=hdr_str, comments='# ')
-            if obs_dict['observables']['combinations_clustering'] is not None or obs_dict['observables']['combinations_ggl'] is not None or obs_dict['observables']['combinations_lensing'] is not None:
-                cov2d_total_reduced, hdr_reduced = self.select_tomographic_bins_arbitrary(obs_dict, summary, n_tomo_clust, n_tomo_lens, cov2d_total,
-                                                                                          sampledim)
-                self._write_reduced_matrix(cov2d_total_reduced, hdr_reduced)
-                
-        
+            blocks = self._matrix_blocks_arbitrary(obs_dict, summary, n_tomo_clust, n_tomo_lens, sampledim)
+            matrices = {'': cov2d_total}
+            if cov_dict['split_gauss']:
+                matrices['_gauss'] = cov2d_gauss
+                if self.has_nongauss:
+                    matrices['_nongauss'] = cov2d_nongauss
+                if self.has_ssc:
+                    matrices['_SSC'] = cov2d_ssc
+            self._write_matrices(matrices, hdr_str, self._block_sizes(blocks), ('mmE', 'mmB'))
+            self._write_reduced_matrix(obs_dict, blocks, cov2d_total, 'the second component summaries of mm',
+                                       ('mmE', 'mmB'))
+
     def __get_obslist(self, 
                       obs_dict,
                       xipm = False):

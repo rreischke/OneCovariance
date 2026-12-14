@@ -89,6 +89,7 @@ class Input:
         self.use_tex = None
         self.list_style_spatial_first = None
         self.save_as_binary = None
+        self.order_probes = None
         # for lensing in projected Fourier space
         self.covELLspace_settings = dict()
         self.covELLspace_settings_abr = dict()
@@ -2208,6 +2209,18 @@ class Input:
             else:
                 self.list_style_spatial_first = False
 
+            probe_names = {'clustering': 'gg', 'ggl': 'gm', 'cosmic_shear': 'mm'}
+            self.order_probes = config['output settings'].get(
+                'order_probes', 'clustering, ggl, cosmic_shear').replace(' ', '').split(',')
+            if not set(self.order_probes) <= set(probe_names) or \
+               len(set(self.order_probes)) != len(self.order_probes):
+                raise Exception("ConfigError: [output settings]: 'order_probes' must " +
+                                "list some of clustering, ggl and cosmic_shear at most " +
+                                "once each, e.g. 'order_probes = ggl, clustering'.")
+            # probes that are not listed follow in the default order
+            self.order_probes += [probe for probe in probe_names if probe not in self.order_probes]
+            self.order_probes = [probe_names[probe] for probe in self.order_probes]
+
             self.output_file = False
             if 'list' in self.output_style or 'matrix' in self.output_style:
                 self.output_file = True
@@ -2316,6 +2329,7 @@ class Input:
             self.save_alms = False
             self.use_tex = False
             self.list_style_spatial_first = False
+            self.order_probes = ['gg', 'gm', 'mm']
 
         if self.output_style and \
            len(self.output_style) != len(self.output_file):
@@ -3971,10 +3985,12 @@ class Input:
         if self.output_suffix is not None:
             aux_suffix = self.output_suffix
         keys = ['directory', 'file', 'style', 'corrmatrix_plot',
-                'save_configs', 'save_Cells', 'save_alms', 'use_tex', 'list_style_spatial_first', 'save_as_binary','output_suffix']
+                'save_configs', 'save_Cells', 'save_alms', 'use_tex', 'list_style_spatial_first', 'save_as_binary','output_suffix', 'order_probes']
         values = [self.output_dir, self.output_file, self.output_style,
                   self.make_plot, self.save_configs, self.save_Cells,
-                  self.save_alms, self.use_tex, self.list_style_spatial_first, self.save_as_binary, aux_suffix]
+                  self.save_alms, self.use_tex, self.list_style_spatial_first, self.save_as_binary, aux_suffix,
+                  None if self.order_probes is None else ', '.join(
+                      {'gg': 'clustering', 'gm': 'ggl', 'mm': 'cosmic_shear'}[p] for p in self.order_probes)]
         self.output_abr.update(
             {k: v for k, v in zip(keys, values) if v is not None})
         self.output_abr['file'] = \
@@ -3989,7 +4005,7 @@ class Input:
         if self.save_Cells and self.output_dir is not None:
             self.save_Cells = path.join(self.output_dir, self.save_Cells)
         keys = ['file', 'style', 'make_plot', 'Cell', 'save_alms', 'use_tex', 'list_style_spatial_first', 'save_as_binary', 'adjacent_clustering_bins',
-                'directory', 'output_suffix']
+                'directory', 'output_suffix', 'order_probes']
 
         if self.output_suffix is not None:
             if self.output_file is not None:
@@ -4006,7 +4022,7 @@ class Input:
                     self.make_plot = everything_else + self.output_suffix + file_extension        
         values = [self.output_file, self.output_style, self.make_plot,
                   self.save_Cells, self.save_alms, self.use_tex, self.list_style_spatial_first,self.save_as_binary, self.adjacent_clustering_bins,
-                  self.output_dir, self.output_suffix]
+                  self.output_dir, self.output_suffix, self.order_probes]
         self.output = dict(zip(keys, values))
         keys = ['limber','nglimber','pixelised_cell','pixel_Nside', 'ell_min', 'ell_max', 'ell_bins', 'ell_type', 'delta_z',
                 'integration_steps', 'nz_polyorder', 'tri_delta_z', 'mult_shear_bias', 'n_spec',
