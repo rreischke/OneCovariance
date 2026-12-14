@@ -110,13 +110,14 @@ class OrpheusCovTHETASpace():
         except ImportError:
             raise Exception("ConfigError: [covTHETAspace discrete]: " +
                             "'do_discrete = True' requires the orpheus package " +
-                            "(https://github.com/lporth93/orpheus) in the python " +
-                            "environment.")
+                            "in the python environment (pip install " +
+                            "'orpheus-npcf>=0.7.1').")
         if not hasattr(getattr(orpheus, 'GGCovariance', None), 'set_quadruplets_from_multipoles'):
             raise Exception("ConfigError: [covTHETAspace discrete]: the " +
                             "orpheus package at " + orpheus.__file__ + " does " +
                             "not provide the GGCovariance with multiplets in Fourier " +
-                            "modes, please update it.")
+                            "modes, please update it (pip install -U " +
+                            "'orpheus-npcf>=0.7.1').")
         self.orpheus = orpheus
         self.settings = discrete_dict
         self.theta_ul_bins = np.asarray(theta_ul_bins, dtype=float)

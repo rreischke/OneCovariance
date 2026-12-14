@@ -86,5 +86,6 @@ setup(
         'matplotlib',
         'hmf',
         'camb',
-        'mpmath']
+        'mpmath',
+        'orpheus-npcf>=0.7.1']  # discrete xi_pm covariance
 )
