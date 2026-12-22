@@ -4631,9 +4631,7 @@ class Input:
         """
 
         self.config_name = config_name
-
-        config = configparser.ConfigParser()
-        config.read(config_name)
+        config, config_name = _read_config(config_name)
 
         self.__read_in_cov_dict(config, config_name)
         self.__read_in_obs_dict(config, config_name)
@@ -4676,6 +4674,24 @@ class Input:
 
 # inp = Input()
 
+
+
+def _read_config(config_name):
+    """
+    The configuration in config_name and its name for messages.
+    config_name is one file or a list of files, where later files override
+    the keys of earlier ones (e.g. a base configuration and a small file
+    with the parameters to vary); all files of a list must exist.
+    """
+    config = configparser.ConfigParser()
+    if isinstance(config_name, (str, os.PathLike)):
+        config.read(config_name)
+        return config, config_name
+    missing = [str(name) for name in config_name if not path.isfile(name)]
+    if missing:
+        raise Exception("ConfigError: the configuration file(s) " + ', '.join(missing) + " do not exist.")
+    config.read(config_name)
+    return config, ' + '.join(map(str, config_name))
 
 
 class _ReadFileTracker:
@@ -9233,8 +9249,7 @@ class FileInput:
 
         """
 
-        config = configparser.ConfigParser()
-        config.read(config_name)
+        config, config_name = _read_config(config_name)
         self.__read_config_for_consistency_checks(config, config_name)
         # with csmf_diagonal_lenses only galaxy sample i in clustering bin i
         # is measured, which reduces the tabulated inputs

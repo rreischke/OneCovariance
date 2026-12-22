@@ -47,6 +47,11 @@ Once you have installed the external package via ``pip install`` the code simply
 python covariance.py
 ```
 will run the code using the settings in the standard configuration file ``config.ini``. 
+Several configuration files can be given, later files overriding the keys they contain in the earlier ones, e.g.
+```shell
+python covariance.py config.ini lmax300.ini
+```
+where ``lmax300.ini`` only holds the parameters to change (and an ``output_suffix``, so that the outputs are not overwritten). This makes it easy to vary a few parameters of a fixed setup, see the [documentation](https://onecovariance.readthedocs.io/en/latest/guides/running.html).
 
 ## Using the code
 If you use the OneCovariance code, please cite the [corresponding paper](https://arxiv.org/abs/2410.06962). In there, you can also find the main equations used in the computation as well as a general review on covariance matrix computation.

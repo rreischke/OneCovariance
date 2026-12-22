@@ -34,4 +34,6 @@ If you are encountering any problem with OneCovariance, please raise an issue on
 
 Acknowlegement
 --------------
-There will be a paper released about the KiDS covariance which should be cited if you use the code.
+If you use the OneCovariance code, please cite `Reischke et al. (2025) <https://arxiv.org/abs/2410.06962>`_, A&A 699, A124
+(`doi:10.1051/0004-6361/202452592 <https://doi.org/10.1051/0004-6361/202452592>`_). It also contains the main equations used in the code and a
+general review of covariance matrix computation. GitHub's "Cite this repository" button gives the reference in BibTeX and APA format.

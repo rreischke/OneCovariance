@@ -32,7 +32,8 @@ print("#############")
 inp = Input()
 
 if len(sys.argv) > 1:
-    config = str(sys.argv[1])
+    # more than one file: later files override the keys of earlier ones
+    config = str(sys.argv[1]) if len(sys.argv) == 2 else sys.argv[1:]
     covterms, observables, output, cosmo, bias, iA, hod, survey_params, prec = inp.read_input(config)
     fileinp = FileInput(bias)
     read_in_tables = fileinp.read_input(config)

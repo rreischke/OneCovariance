@@ -1,0 +1,74 @@
+cff-version: 1.2.0
+message: "If you use OneCovariance, please cite the paper below."
+title: OneCovariance
+authors:
+  - given-names: Robert
+    family-names: Reischke
+repository-code: https://github.com/rreischke/OneCovariance
+url: https://onecovariance.readthedocs.io
+preferred-citation:
+  type: article
+  title: "KiDS-Legacy: Covariance validation and the unified OneCovariance framework for projected large-scale structure observables"
+  authors:
+    - given-names: Robert
+      family-names: Reischke
+    - given-names: Sandra
+      family-names: Unruh
+    - given-names: Marika
+      family-names: Asgari
+    - given-names: Andrej
+      family-names: Dvornik
+    - given-names: Hendrik
+      family-names: Hildebrandt
+    - given-names: Benjamin
+      family-names: Joachimi
+    - given-names: Lucas
+      family-names: Porth
+    - given-names: Maximilian
+      name-particle: von
+      family-names: Wietersheim-Kramsta
+    - given-names: Jan Luca
+      name-particle: van den
+      family-names: Busch
+    - given-names: Benjamin
+      family-names: Stölzner
+    - given-names: Angus H.
+      family-names: Wright
+    - given-names: Ziang
+      family-names: Yan
+    - given-names: Maciej
+      family-names: Bilicki
+    - given-names: Pierre
+      family-names: Burger
+    - given-names: Nora Elisa
+      family-names: Chisari
+    - given-names: Joachim
+      family-names: Harnois-Deraps
+    - given-names: Christos
+      family-names: Georgiou
+    - given-names: Catherine
+      family-names: Heymans
+    - given-names: Priyanka
+      family-names: Jalan
+    - given-names: Shahab
+      family-names: Joudaki
+    - given-names: Konrad
+      family-names: Kuijken
+    - given-names: Shun-Sheng
+      family-names: Li
+    - given-names: Laila
+      family-names: Linke
+    - given-names: Constance
+      family-names: Mahony
+    - given-names: Davide
+      family-names: Sciotti
+    - given-names: Tilman
+      family-names: Tröster
+    - given-names: Mijin
+      family-names: Yoon
+  journal: Astronomy & Astrophysics
+  volume: 699
+  start: A124
+  year: 2025
+  doi: 10.1051/0004-6361/202452592
+  url: https://arxiv.org/abs/2410.06962
