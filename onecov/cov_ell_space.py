@@ -2122,6 +2122,7 @@ class CovELLSpace(PolySpectra):
                     raise Exception("ConfigError: You require the C_ell covariance for lensing and clustering or ggl. However, you only specified the ellrange for lensing and not for clustering/GGL or vice versa. Please fix this in the config file under covELLspace settings.")     
         self.integration_intervals = obs_dict['THETAspace']['integration_intervals']
         self.projection_method = obs_dict['ELLspace'].get('projection_method') or 'quadrature'
+        self.ell_bin_weighting = obs_dict['ELLspace'].get('ell_bin_weighting') or 'mode'
         self.deg2torad2 = DEG2TORAD2
         self.arcmin2torad2 = ARCMIN2TORAD2
         # redshift dependent bias of the clustering bins (in the SSC
@@ -5059,8 +5060,8 @@ class CovELLSpace(PolySpectra):
             return 0
         binned_covariance = np.zeros(np.zeros(len(ellrange_12_ul) - 1).shape + cov[0].shape)
         for i_ell in range(len(ellrange_12_ul) - 1):
-            area12_ell = np.pi*((ellrange_12_ul[i_ell +1])**2 - (ellrange_12_ul[i_ell])**2)                                            
             integration_ell = np.geomspace(ellrange_12_ul[i_ell],ellrange_12_ul[i_ell +1],100)
+            norm = simpson(self._ell_bin_weight(integration_ell), integration_ell)
             for i_csmf in range(len(cov[0,:,0,0,0,0])):
                 for i_sample in range(len(cov[0,0,:,0,0,0])):
                     for csmf_tomo in range(len(cov[0,0,0,:,0,0])):
@@ -5070,8 +5071,8 @@ class CovELLSpace(PolySpectra):
                                 j_tomo_start = i_tomo
                             for j_tomo in range(j_tomo_start, len(cov[0,0,0,0,0,:])):
                                 if len(np.where(cov[:, i_csmf, i_sample, csmf_tomo, i_tomo, j_tomo])[0]):
-                                    spline = UnivariateSpline(self.ellrange, self.ellrange*cov[:, i_csmf, i_sample, csmf_tomo, i_tomo, j_tomo], k=2, s=0, ext=1)   
-                                    binned_covariance[i_ell, i_csmf, i_sample, csmf_tomo, i_tomo, j_tomo] = simpson(spline(integration_ell),integration_ell)*2.*np.pi/area12_ell
+                                    spline = UnivariateSpline(self.ellrange, self._ell_bin_weight(self.ellrange)*cov[:, i_csmf, i_sample, csmf_tomo, i_tomo, j_tomo], k=2, s=0, ext=1)   
+                                    binned_covariance[i_ell, i_csmf, i_sample, csmf_tomo, i_tomo, j_tomo] = simpson(spline(integration_ell),integration_ell)/norm
         return binned_covariance
 
     
@@ -5252,9 +5253,7 @@ class CovELLSpace(PolySpectra):
         binned_covariance = np.zeros((len(ellrange_12), len(ellrange_34), self.sample_dim, self.sample_dim, up_limit_1 - lo_limit_1, up_limit_2 - lo_limit_2, up_limit_3 - lo_limit_3, up_limit_4 - lo_limit_4))
         for i_ell in range(len(ellrange_12)):
             for j_ell in range(len(ellrange_34)):
-                integration_ell_12 = np.arange(ellrange_12_ul[i_ell], ellrange_12_ul[i_ell+1]).astype(int)
-                integration_ell_34 = np.arange(ellrange_34_ul[j_ell], ellrange_34_ul[j_ell+1]).astype(int)
-                overlapping_elements = np.array(list(set(integration_ell_12).intersection(set(integration_ell_34))))
+                overlapping_elements, ell_weights = self.__gauss_bin_weights(ellrange_12_ul, ellrange_34_ul, i_ell, j_ell)
                 if len(overlapping_elements) == 0:
                     continue
                 else:
@@ -5264,10 +5263,35 @@ class CovELLSpace(PolySpectra):
                                 for l_tomo in range(up_limit_4 - lo_limit_4):
                                     if np.any(np.diagonal(covariance_aux[:, :, 0, 0, i_tomo, j_tomo, k_tomo, l_tomo])!=0):
                                         spline = UnivariateSpline(self.ellrange,np.diagonal(covariance_aux[:, :, 0, 0, i_tomo, j_tomo, k_tomo, l_tomo]), k=2, s=0, ext=1)
-                                        result = full_sky_angle / self._max_area(area_12, area_34)*np.sum(spline(overlapping_elements)/(2.*overlapping_elements + 1))/len(integration_ell_12)/len(integration_ell_34)
+                                        result = full_sky_angle / self._max_area(area_12, area_34)*np.sum(spline(overlapping_elements)*ell_weights)
                                         binned_covariance[i_ell, j_ell, 0, 0, i_tomo, j_tomo, k_tomo, l_tomo] = result
         return binned_covariance
     
+
+    def _ell_bin_weight(self, ell, discrete=False):
+        """
+        Weight of the multipoles ell in the ell-bin averages (covariance and
+        signal): proportional to the number of modes (ell_bin_weighting =
+        'mode'), 2 ell + 1 for integer multipoles (discrete) and ell in
+        integrals over ell, or 1 ('uniform').
+        """
+        ell = np.asarray(ell, dtype=float)
+        if self.ell_bin_weighting == 'uniform':
+            return np.ones_like(ell)
+        return 2*ell + 1 if discrete else ell
+
+    def __gauss_bin_weights(self, ellrange_12_ul, ellrange_34_ul, i_ell, j_ell):
+        """
+        The integer multipoles shared by the ell bins i_ell of ellrange_12_ul
+        and j_ell of ellrange_34_ul, and their weights w_ell^2/(2 ell + 1)/
+        (W_12 W_34) in the binned Gaussian covariance (W is the sum of the
+        weights w_ell of the multipoles in a bin, see _ell_bin_weight).
+        """
+        ell_12 = np.arange(ellrange_12_ul[i_ell], ellrange_12_ul[i_ell+1]).astype(int)
+        ell_34 = np.arange(ellrange_34_ul[j_ell], ellrange_34_ul[j_ell+1]).astype(int)
+        overlap = np.intersect1d(ell_12, ell_34)
+        w_12, w_34 = (self._ell_bin_weight(ell, True) for ell in (ell_12, ell_34))
+        return overlap, self._ell_bin_weight(overlap, True)**2/(2.*overlap + 1)/np.sum(w_12)/np.sum(w_34)
 
     def __bin_cov_ell_gauss(self,
                             ellrange_12_ul,
@@ -5283,9 +5307,7 @@ class CovELLSpace(PolySpectra):
         binned_covariance = np.zeros((len(ellrange_12_ul) - 1, len(ellrange_34_ul) - 1, len(cov[0,0,:,0,0,0,0,0]), len(cov[0,0,0,:,0,0,0,0]), len(cov[0,0,0,0,:,0,0,0]), len(cov[0,0,0,0,0,:,0,0]), len(cov[0,0,0,0,0,0,:,0]), len(cov[0,0,0,0,0,0,0,:])))
         for i_ell in range(len(ellrange_12_ul) - 1):
             for j_ell in range(len(ellrange_34_ul) - 1):
-                integration_ell_12 = np.arange(ellrange_12_ul[i_ell], ellrange_12_ul[i_ell+1]).astype(int)
-                integration_ell_34 = np.arange(ellrange_34_ul[j_ell], ellrange_34_ul[j_ell+1]).astype(int)
-                overlapping_elements = np.array(list(set(integration_ell_12).intersection(set(integration_ell_34))))
+                overlapping_elements, ell_weights = self.__gauss_bin_weights(ellrange_12_ul, ellrange_34_ul, i_ell, j_ell)
                 if len(overlapping_elements) == 0:
                     continue
                 else:
@@ -5303,7 +5325,7 @@ class CovELLSpace(PolySpectra):
                                         for l_tomo in range(l_tomo_start, len(cov[0,0,0,0,0,0,0,:])):
                                             if len(np.where(np.diagonal(cov[:, :, i_sample, j_sample, i_tomo, j_tomo, k_tomo, l_tomo]))[0]):
                                                 spline = UnivariateSpline(self.ellrange, np.diagonal(cov[:, :, i_sample, j_sample, i_tomo, j_tomo, k_tomo, l_tomo]), k=1, s=0, ext=1)
-                                                binned_covariance[i_ell, j_ell, i_sample, j_sample, i_tomo, j_tomo, k_tomo, l_tomo] = np.sum(spline(overlapping_elements)/(2.*overlapping_elements + 1))/fsky/len(integration_ell_12)/len(integration_ell_34)
+                                                binned_covariance[i_ell, j_ell, i_sample, j_sample, i_tomo, j_tomo, k_tomo, l_tomo] = np.sum(spline(overlapping_elements)*ell_weights)/fsky
         return binned_covariance            
 
     def __bin_cov_ell_nongauss(self,
@@ -5337,7 +5359,8 @@ class CovELLSpace(PolySpectra):
     def __bin_average_matrix(self, ellrange_ul):
         """
         Matrix mapping a function tabulated on self.ellrange to its integral
-        times ell (Simpson's rule) over each ell bin of ellrange_ul. The
+        times the weight _ell_bin_weight (Simpson's rule) over each ell bin of
+        ellrange_ul. The
         integration points of each bin are geometrically spaced (3 to 10 of
         them, depending on the number of ellrange nodes in the bin). Also
         returns the interpolation matrix at the points: the linear
@@ -5352,7 +5375,7 @@ class CovELLSpace(PolySpectra):
             number = min(max(number, 3), 10)
             integration_ell = np.geomspace(ellrange_ul[i_ell], ellrange_ul[i_ell+1], number)
             points.append(integration_ell)
-            weights.append(simpson_weights(integration_ell)*integration_ell)
+            weights.append(simpson_weights(integration_ell)*self._ell_bin_weight(integration_ell))
         weight_matrix = np.zeros((len(points), sum(len(x) for x in points)))
         offset = 0
         for i_ell, w in enumerate(weights):
@@ -5385,13 +5408,11 @@ class CovELLSpace(PolySpectra):
         """
         weights_12, interp_12 = self.__bin_average_matrix(ellrange_12_ul)
         weights_34, interp_34 = self.__bin_average_matrix(ellrange_34_ul)
-        area12_ell = np.pi*np.diff(np.asarray(ellrange_12_ul, dtype=float)**2)
-        area34_ell = np.pi*np.diff(np.asarray(ellrange_34_ul, dtype=float)**2)
-        norm = 4*np.pi**2/(area12_ell[:, None]*area34_ell[None, :])
+        norm = 1/np.outer(weights_12.sum(axis=1), weights_34.sum(axis=1))
         if connected:
             norm *= self.deg2torad2/self._max_area(area_12, area_34)
         n_ell = cov.shape[0]
-        binned = np.zeros((len(area12_ell), len(area34_ell), cov.shape[2]))
+        binned = np.zeros(norm.shape + (cov.shape[2],))
         diagonal = cov[np.arange(n_ell), np.arange(n_ell), :]
         columns = np.flatnonzero(selected & np.any(diagonal != 0, axis=0))
         if len(columns) == 0:
@@ -5412,7 +5433,7 @@ class CovELLSpace(PolySpectra):
                 integrand[positive] = np.exp(integrand[positive])
             # (m, p_34, p_12) -> (m, p_34, bin_12) -> (m, bin_12, bin_34)
             result = (integrand.reshape(-1, n_points_12) @ weights_12.T).reshape(len(cols), n_points_34, -1)
-            result = (result.transpose(0, 2, 1).reshape(-1, n_points_34) @ weights_34.T).reshape(len(cols), len(area12_ell), len(area34_ell))
+            result = (result.transpose(0, 2, 1).reshape(-1, n_points_34) @ weights_34.T).reshape((len(cols),) + norm.shape)
             binned[:, :, cols] = np.moveaxis(result, 0, 2)*norm[:, :, None]
         return binned
 

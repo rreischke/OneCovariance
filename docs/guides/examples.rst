@@ -72,7 +72,8 @@ saved on disk if a mask file is specified. ``use_tex = False`` is just for cosme
 
 Here are the most important settings for the :math:`C_\ell`: covariance, apart from a few accuracy settings the multipole ranges for clustering and lensing are specified.
 It should be noted that GGL always assumes the binning for clustering due to the galaxy bias. Here the code will assume 10 equidistant bins (in log) between multipoles 10 and 1000.
-Note that the centre of the first bin is therefore not :math:`\ell = 10`. The averaging over the multipoles is carried out internally. ``mult_shear_bias`` specifies the values for the
+Note that the centre of the first bin is therefore not :math:`\ell = 10`. The averaging over the multipoles is carried out internally. By default the multipoles in a bin are weighted by their number of modes, :math:`2\ell+1`, in the binned :math:`C_\ell`
+and in all covariance terms; ``ell_bin_weighting = uniform`` weights them equally instead (match this to the weights of your bandpower measurement). ``mult_shear_bias`` specifies the values for the
 multiplicative shear bias uncertainty. Note that, if one uses input :math:`C_\ell` which contain already residual shear bias uncertainties, this should be set to zero. Here we deal with 5 lensing
 bins and therefore specify 5 values.
 

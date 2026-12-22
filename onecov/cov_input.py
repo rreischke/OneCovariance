@@ -106,6 +106,7 @@ class Input:
         self.multiplicative_shear_bias_uncertainty = None
         self.pixelised_cell = None
         self.projection_method = 'quadrature'
+        self.ell_bin_weighting = 'mode'
         self.pixel_Nside = None
         self.n_spec = None
         self.ell_spec_min = None
@@ -740,6 +741,12 @@ class Input:
                 if self.projection_method not in ('quadrature', 'cquad'):
                     raise Exception("ConfigError: [covELLspace settings]: 'projection_method' must be " +
                                     "'quadrature' or 'cquad', not '" + self.projection_method + "'. Must " +
+                                    "be adjusted in config file " + config_name + ".")
+            if 'ell_bin_weighting' in config['covELLspace settings']:
+                self.ell_bin_weighting = config['covELLspace settings']['ell_bin_weighting'].strip().lower()
+                if self.ell_bin_weighting not in ('mode', 'uniform'):
+                    raise Exception("ConfigError: [covELLspace settings]: 'ell_bin_weighting' must be " +
+                                    "'mode' or 'uniform', not '" + self.ell_bin_weighting + "'. Must " +
                                     "be adjusted in config file " + config_name + ".")
             if 'pixelised_cell' in config['covELLspace settings']:
                 self.pixelised_cell = config['covELLspace settings'].getboolean('pixelised_cell')
@@ -4029,7 +4036,7 @@ class Input:
                 'ell_spec_min', 'ell_spec_max', 'ell_spec_bins', 'ell_spec_type', 'ell_photo_min', 'ell_photo_max', 'ell_photo_bins', 'ell_photo_type',
                 'ell_spec_photo_min', 'ell_spec_photo_max', 'ell_spec_photo_bins', 'ell_spec_photo_type',
                 'ell_min_clustering', 'ell_max_clustering', 'ell_bins_clustering', 'ell_type_clustering',
-                'ell_min_lensing', 'ell_max_lensing', 'ell_bins_lensing', 'ell_type_lensing', 'projection_method']
+                'ell_min_lensing', 'ell_max_lensing', 'ell_bins_lensing', 'ell_type_lensing', 'projection_method', 'ell_bin_weighting']
         values = [self.limber, self.nglimber, self.pixelised_cell, self.pixel_Nside, self.ell_min, self.ell_max, self.ell_bins, self.ell_type,
                   self.delta_z, self.integration_steps, self.nz_polyorder,
                   self.tri_delta_z, self.multiplicative_shear_bias_uncertainty, self.n_spec,
@@ -4037,7 +4044,7 @@ class Input:
                   self.ell_photo_min, self.ell_photo_max, self.ell_photo_bins, self.ell_photo_type,
                   self.ell_spec_photo_min, self.ell_spec_photo_max, self.ell_spec_photo_bins, self.ell_spec_photo_type,
                   self.ell_min_clustering, self.ell_max_clustering, self.ell_bins_clustering, self.ell_type_clustering,
-                  self.ell_min_lensing, self.ell_max_lensing, self.ell_bins_lensing, self.ell_type_lensing, self.projection_method]
+                  self.ell_min_lensing, self.ell_max_lensing, self.ell_bins_lensing, self.ell_type_lensing, self.projection_method, self.ell_bin_weighting]
         self.covELLspace_settings = dict(zip(keys, values))
 
         keys = ['limber','nglimber','pixelised_cell','pixel_Nside', 'ell_min', 'ell_max', 'ell_bins', 'ell_type', 'delta_z',
@@ -4045,7 +4052,7 @@ class Input:
                 'ell_spec_min', 'ell_spec_max', 'ell_spec_bins', 'ell_spec_type', 'ell_photo_min', 'ell_photo_max', 'ell_photo_bins', 'ell_photo_type',
                 'ell_spec_photo_min', 'ell_spec_photo_max', 'ell_spec_photo_bins', 'ell_spec_photo_type',
                 'ell_min_clustering', 'ell_max_clustering', 'ell_bins_clustering', 'ell_type_clustering',
-                'ell_min_lensing', 'ell_max_lensing', 'ell_bins_lensing', 'ell_type_lensing','adjacent_clustering_bins', 'projection_method']
+                'ell_min_lensing', 'ell_max_lensing', 'ell_bins_lensing', 'ell_type_lensing','adjacent_clustering_bins', 'projection_method', 'ell_bin_weighting']
         values = [self.limber, self.nglimber, self.pixelised_cell, self.pixel_Nside, self.ell_min, self.ell_max, self.ell_bins, self.ell_type,
                   self.delta_z, self.integration_steps, self.nz_polyorder,
                   self.tri_delta_z, self.multiplicative_shear_bias_uncertainty, self.n_spec,
@@ -4053,7 +4060,7 @@ class Input:
                   self.ell_photo_min, self.ell_photo_max, self.ell_photo_bins, self.ell_photo_type,
                   self.ell_spec_photo_min, self.ell_spec_photo_max, self.ell_spec_photo_bins, self.ell_spec_photo_type,
                   self.ell_min_clustering, self.ell_max_clustering, self.ell_bins_clustering, self.ell_type_clustering,
-                  self.ell_min_lensing, self.ell_max_lensing, self.ell_bins_lensing, self.ell_type_lensing,self.adjacent_clustering_bins, self.projection_method]
+                  self.ell_min_lensing, self.ell_max_lensing, self.ell_bins_lensing, self.ell_type_lensing,self.adjacent_clustering_bins, self.projection_method, self.ell_bin_weighting]
         self.covELLspace_settings_abr.update(
             {k: v for k, v in zip(keys, values) if v is not None})
         if self.cosmicshear or self.ggl:
